@@ -1,0 +1,82 @@
+services:
+  node1:
+    build: .
+    container_name: warden_node1
+    networks:
+      - warden-net
+    ports:
+      - "2222:2222"
+      - "3333:3333"
+    volumes:
+      - shared-data:/shared
+    environment:
+      - RUST_LOG=info
+    entrypoint: ["/bin/sh", "-c"]
+    command: >
+      "set -e &&
+       echo '=== [node1] Initialising identity ===' &&
+       /app/target/release/warden identity init &&
+       PEER_ID=$$(/app/target/release/warden identity show | grep PeerID | awk '{print $$2}') &&
+       echo \"=== [node1] PeerID: $${PEER_ID} ===\" &&
+       echo \"$${PEER_ID}\" > /shared/node1_peer_id &&
+       echo '=== [node1] Starting daemon (SSH :2222, DHT :3333) ===' &&
+       exec /app/target/release/warden daemon --ssh-port 2222 --dht-port 3333"
+    healthcheck:
+      test: ["CMD-SHELL", "grep -q '00000000:08AE' /proc/net/tcp && grep -q '00000000:0D05' /proc/net/tcp || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  node2:
+    build: .
+    container_name: warden_node2
+    networks:
+      - warden-net
+    depends_on:
+      node1:
+        condition: service_healthy
+    volumes:
+      - shared-data:/shared
+    environment:
+      - RUST_LOG=info
+    entrypoint: ["/bin/sh", "-c"]
+    command: >
+      "set -e &&
+       echo '=== [node2] Initialising identity ===' &&
+       /app/target/release/warden identity init &&
+       echo '=== [node2] Identity ready ===' &&
+       /app/target/release/warden identity show &&
+       echo '=== [node2] Waiting for node1 PeerID on shared volume ===' &&
+       while [ ! -s /shared/node1_peer_id ]; do sleep 1; done &&
+       NODE1_PEER_ID=$$(cat /shared/node1_peer_id) &&
+       NODE1_IP=$$(getent hosts node1 | awk '{print $$1}') &&
+       BOOTSTRAP=\"/ip4/$${NODE1_IP}/tcp/3333\" &&
+       echo \"=== [node2] node1 PeerID : $${NODE1_PEER_ID} ===\" &&
+       echo \"=== [node2] DHT bootstrap: $${BOOTSTRAP} ===\" &&
+       echo '(PeerID resolved via Kademlia DHT — no direct SSH IP used)' &&
+
+       echo '--- [node2] Message 1: connecting via DHT ---' &&
+       printf 'Hello from node2! Discovered you via Kademlia DHT.\n/quit\n' |
+         /app/target/release/warden connect \"$${NODE1_PEER_ID}\" --bootstrap \"$${BOOTSTRAP}\" &&
+
+       sleep 2 &&
+
+       echo '--- [node2] Message 2: connecting via DHT ---' &&
+       printf 'Protobuf-framed SSH chat over DHT peer discovery — check!\n/quit\n' |
+         /app/target/release/warden connect \"$${NODE1_PEER_ID}\" --bootstrap \"$${BOOTSTRAP}\" &&
+
+       sleep 2 &&
+
+       echo '--- [node2] Message 3: connecting via DHT ---' &&
+       printf 'Warden decentralised chat: end-to-end DHT verified!\n/quit\n' |
+         /app/target/release/warden connect \"$${NODE1_PEER_ID}\" --bootstrap \"$${BOOTSTRAP}\" &&
+
+       echo '=== [node2] All 3 messages delivered via DHT. ==='"
+
+volumes:
+  shared-data:
+
+networks:
+  warden-net:
+    driver: bridge

@@ -303,6 +303,9 @@ async fn resolve_peer_id(
     let mut fallback = None;
     for addr in &addrs {
         if let Some(sa) = multiaddr_to_socketaddr(addr) {
+            if sa.ip().is_loopback() {
+                continue;
+            }
             if sa.port() == 2222 {
                 println!("Resolved to {sa}");
                 return Ok(sa);
@@ -751,6 +754,9 @@ async fn main() -> anyhow::Result<()> {
             if let Ok(addrs) = dht_node.listening_addrs().await {
                 for a in &addrs {
                     if let Some(sa) = multiaddr_to_socketaddr(a) {
+                        if sa.ip().is_loopback() {
+                            continue;
+                        }
                         let ssh_ma: libp2p::Multiaddr =
                             format!("/ip4/{}/tcp/{ssh_port}", sa.ip()).parse().unwrap();
                         let _ = dht_node.add_announce_addr(ssh_ma).await;
@@ -943,6 +949,9 @@ async fn main() -> anyhow::Result<()> {
             if let Ok(addrs) = dht_node.listening_addrs().await {
                 for a in &addrs {
                     if let Some(sa) = multiaddr_to_socketaddr(a) {
+                        if sa.ip().is_loopback() {
+                            continue;
+                        }
                         let ssh_ma: libp2p::Multiaddr =
                             format!("/ip4/{}/tcp/{port}", sa.ip()).parse().unwrap();
                         let _ = dht_node.add_announce_addr(ssh_ma).await;
